@@ -14,18 +14,28 @@ def approval(state):
     return {"approve": decision is True}
 
 
-def run(city, approve):
+def run(city, approve, before_tool=None):
     graph = StateGraph(State)
     events = []
     start = perf_counter()
 
-    def record(name, result):
-        events.append({"step":name,"elapsed_ms":round((perf_counter()-start)*1000,3),"result":result})
+    def record(name, result, **extra):
+        events.append({**extra,"step":name,"elapsed_ms":round((perf_counter()-start)*1000,3),"result":result})
 
     def instrument(fn):
         def call(state):
-            output = fn(state)
-            record(fn.__name__,output)
+            began = perf_counter()
+            for attempt in (1, 2):
+                try:
+                    if before_tool:
+                        before_tool(fn.__name__)
+                    output = fn(state)
+                    break
+                except TimeoutError:
+                    if attempt==2 or fn is not sql:
+                        raise
+            record(fn.__name__,output,input=dict(state),attempts=attempt,
+                   duration_ms=round((perf_counter()-began)*1000,4),model_calls=0)
             return output
         return call
 
